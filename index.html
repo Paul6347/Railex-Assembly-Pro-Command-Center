@@ -236,6 +236,10 @@
   tr.row { cursor: pointer; }
   tr.row:hover td { background: var(--surface-2); }
   tr:last-child td { border-bottom: 0; }
+  /* a station that has just reported: its row lights up for a few seconds */
+  @keyframes justReported { 0%, 35% { background: var(--accent-soft); } 100% { background: transparent; } }
+  tr.row.fresh td { animation: justReported 4s ease-out 1; }
+  @media (prefers-reduced-motion: reduce) { tr.row.fresh td { animation: none; box-shadow: inset 0 0 0 9999px var(--accent-soft); } }
   .dep-name { font-weight: 650; }
   .dep-sub { color: var(--muted); font-size: 12.5px; }
   .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
@@ -374,7 +378,7 @@
         </table>
       </div>
     </section>
-    <p class="note" style="margin-top:12px">Stations update their numbers every hour while the program is running. Click a deployment for its conveyors or rail and the last 30 days.</p>
+    <p class="note" style="margin-top:12px">Stations report while the program is running (every hour, or as set under Station settings); this page shows a new report within a minute. Click a deployment for its conveyors or rail and the last 30 days.</p>
   </div>
 </main>
 
@@ -500,6 +504,11 @@ const S = {
   /* the maintenance intervals set on this page (issue "fleet-settings"):
      def = default for all stations, stations = { machine id: slots } */
   fleet: { issue: null, url: null, def: null, stations: {}, rdef: null, rstations: {} },
+  /* live updates: what the side drawer shows (null / "settings" / a station's
+     issue number), the stations to light up, the last change check */
+  drawer: null,
+  fresh: new Set(),
+  live: { etag: null, sig: null, busy: false, loadedAt: null, checkedAt: null, error: "" },
 };
 const qsRepo = new URLSearchParams(location.search).get("repo");
 if (qsRepo) S.repo = qsRepo;
@@ -878,6 +887,7 @@ function reportPanel(st, flash) {
 /* "Fleet settings": the default interval and the stations with their own */
 function openFleetSettings(flash, where) {
   if (typeof flash !== "string") { flash = ""; lastFocus = document.activeElement; }
+  S.drawer = "settings";
   const dr = $("drawer");
   const rflash = where === "report" ? flash : "";
   if (where === "report") flash = "";
@@ -1182,7 +1192,7 @@ function renderTable(list) {
   $("rows").replaceChildren(...rows.map(([s, d]) => {
     const [kind, icon, label] = statusKind(d.status, d.offline);
     const open = () => openDetail(s);
-    return h("tr", { class: "row", tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } },
+    return h("tr", { class: S.fresh.has(s.issue) ? "row fresh" : "row", tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } },
       h("td", {}, h("div", { class: "dep-name" }, d.name),
         h("div", { class: "dep-sub" }, (s.station && s.station !== d.name ? s.station : s.computer || "") + (s.manual_mode ? " · manual mode" : ""))),
       h("td", {}, h("div", { class: "type" }, typeName(s)),
@@ -1295,11 +1305,13 @@ function railPanel(st) {
 
 let lastFocus = null;
 function closeDetail() {
+  S.drawer = null;
   $("drawer").hidden = true; $("scrim").hidden = true; hideTip();
   if (lastFocus) lastFocus.focus();
 }
-async function openDetail(st) {
-  lastFocus = document.activeElement;
+async function openDetail(st, keepFocus) {
+  if (!keepFocus) lastFocus = document.activeElement;
+  S.drawer = st.issue;
   const d = derive(st);
   const dr = $("drawer");
   const [kind, icon, label] = statusKind(d.status, d.offline);
@@ -1354,7 +1366,7 @@ async function openDetail(st) {
       reportPanel(st),
       h("section", { class: "panel" }, h("h3", {}, "Last 30 days"), histBox)));
   dr.hidden = false; $("scrim").hidden = false;
-  dr.querySelector(".drawer-head .btn").focus();
+  if (!keepFocus) dr.querySelector(".drawer-head .btn").focus();
   /* history */
   try {
     const byDay = S.demo ? S.history[st.issue] || {} : (S.history[st.issue] = S.history[st.issue] || await loadHistory(st));
@@ -1413,11 +1425,125 @@ async function refresh() {
     S.stations = d.stations; S.crashes = d.crashes; S.history = {}; S.fleet = d.fleet;
     $("subtitle").textContent = "github.com/" + S.repo;
     $("connect").hidden = true; $("dash").hidden = false;
-    note(`Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} · ${S.stations.length} deployments`);
+    S.live.loadedAt = S.live.checkedAt = new Date(); S.live.error = "";
+    S.live.sig = null; S.live.etag = null; S.live.lastWhat = "";
+    liveNote("");
     render();
+    checkForReports(true);   /* remember where GitHub is now, for the next check */
   } catch (e) {
     note(e.message, true);
     if (!S.stations.length) showConnect();
+  }
+}
+
+/* =========================================================================
+   LIVE UPDATES
+   GitHub cannot tell a web page when something changes, so the page asks.
+   Every minute it reads the ONE most recently changed issue of the
+   station repository (a station report, a daily comment, a crash, the
+   settings). GitHub answers "304 Not Modified" when nothing changed (it
+   does not count against the token's hourly limit). Only when something
+   changed are the stations loaded again.
+   ========================================================================= */
+const LIVE_EVERY_MS = 60 * 1000;
+function clock(d) { return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
+/* FUNCTION: liveNote
+   WHAT IT DOES: writes the line under the title: when the numbers were
+     loaded, what changed, when the page last checked.
+   INPUTS: what - e.g. "1 station reported" ("" = nothing new).
+   RETURNS: nothing.  HOW IT IS USED: refresh, checkForReports. */
+function liveNote(what) {
+  const L = S.live;
+  if (L.error) { note(`Could not check for new reports (${L.error}). Showing the numbers from ${clock(L.loadedAt)}; trying again in a minute.`, true); return; }
+  let t = `Updated ${clock(L.loadedAt)}` + (what ? ` · ${what}` : "") + ` · ${S.stations.length} deployments`;
+  if (L.checkedAt && clock(L.checkedAt) !== clock(L.loadedAt)) t += ` · checked ${clock(L.checkedAt)}`;
+  note(t + " · new reports appear by themselves");
+}
+/* the user is typing in the drawer, or a save is running: leave it alone */
+function drawerBusy() {
+  const dr = $("drawer");
+  if (dr.hidden) return false;
+  const a = document.activeElement;
+  return (a && dr.contains(a) && a.tagName === "INPUT") || !!dr.querySelector("button:disabled");
+}
+/* FUNCTION: checkForReports
+   WHAT IT DOES: asks GitHub whether anything changed in the station
+     repository since the last check; if so loads the stations again
+     (reloadLive).
+   INPUTS: baseline - true right after a full load: only remember where
+     GitHub is now.
+   RETURNS: nothing (a promise).
+   HOW IT IS USED: every minute (setInterval), when the page comes back on
+     screen, after refresh. */
+async function checkForReports(baseline) {
+  const L = S.live;
+  if (S.demo || !S.repo || !S.token || $("dash").hidden || L.busy) return;
+  if (!baseline && document.visibilityState !== "visible") return;
+  L.busy = true;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${S.repo}/issues?state=all&sort=updated&direction=desc&per_page=1`, {
+      cache: "no-store",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        Authorization: "Bearer " + S.token,
+        ...(L.etag ? { "If-None-Match": L.etag } : {}),
+      },
+    });
+    L.checkedAt = new Date();
+    if (res.status === 304) { L.error = ""; return; }
+    if (!res.ok) throw new Error("GitHub " + res.status);
+    L.etag = res.headers.get("ETag") || null;
+    const top = (await res.json())[0];
+    const sig = top ? top.number + "@" + top.updated_at : "none";
+    const changed = L.sig !== null && sig !== L.sig;
+    L.sig = sig; L.error = "";
+    if (!baseline && changed) await reloadLive();
+  } catch (e) {
+    if (!baseline) L.error = e.message || "no connection";
+  } finally {
+    L.busy = false;
+    if (!baseline && !$("dash").hidden && !S.demo) {
+      if (!L.error) render();   /* keeps "5 min ago" and "late" up to date */
+      if (!L.changedNow) liveNote(L.lastWhat || "");
+      L.changedNow = false;
+    }
+  }
+}
+/* FUNCTION: reloadLive
+   WHAT IT DOES: loads the stations again without disturbing the page: the
+     filter, the sort, the search and the scroll position stay; the rows of
+     stations that reported light up; an open station's details are redrawn
+     (not while typing or saving there).
+   INPUTS: none.  RETURNS: nothing (a promise).
+   HOW IT IS USED: checkForReports, when GitHub has something new. */
+async function reloadLive() {
+  const before = new Map(S.stations.map((st) => [st.issue, st.reported_unix || 0]));
+  const d = await loadFleet();
+  const fresh = new Set();
+  for (const st of d.stations) if ((before.get(st.issue) || 0) !== (st.reported_unix || 0)) fresh.add(st.issue);
+  const busy = drawerBusy();
+  S.stations = d.stations; S.crashes = d.crashes;
+  if (!busy) S.fleet = d.fleet;
+  S.live.loadedAt = new Date();
+  S.fresh = fresh;
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+  setTimeout(() => { if (S.fresh === fresh) S.fresh = new Set(); }, 4500);
+  S.live.lastWhat = fresh.size ? `${fresh.size} station${fresh.size === 1 ? "" : "s"} reported at ${clock(S.live.loadedAt)}` : "";
+  S.live.changedNow = true;
+  liveNote(S.live.lastWhat);
+  /* an open station: redraw its details with the new numbers */
+  if (!busy && typeof S.drawer === "number" && fresh.has(S.drawer)) {
+    const st = S.stations.find((x) => x.issue === S.drawer);
+    if (st) {
+      const body = $("drawer").querySelector(".drawer-body"), top = body ? body.scrollTop : 0;
+      delete S.history[st.issue];   /* a new day may have been added */
+      await openDetail(st, true);
+      const nb = $("drawer").querySelector(".drawer-body");
+      if (nb) nb.scrollTop = top;
+    }
   }
 }
 
@@ -1440,8 +1566,10 @@ $("btn-settings").addEventListener("click", () => { S.demo = false; showConnect(
 $("search").addEventListener("input", (e) => { S.search = e.target.value; renderTable(S.stations); });
 $("scrim").addEventListener("click", closeDetail);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("drawer").hidden) closeDetail(); });
-/* refresh by itself every 10 minutes while the page is open */
-setInterval(() => { if (!$("dash").hidden && document.visibilityState === "visible" && $("drawer").hidden) refresh(); }, 10 * 60 * 1000);
+/* live updates: look for new reports every minute while the page is on
+   screen, and at once when it comes back on screen */
+setInterval(() => checkForReports(false), LIVE_EVERY_MS);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForReports(false); });
 refresh();
 </script>
 </body>
