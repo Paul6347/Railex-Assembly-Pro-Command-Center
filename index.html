@@ -1006,13 +1006,15 @@ function demoDays(rnd, g, slots, per) {
     const season = 1 + 0.15 * Math.sin((d.getMonth() + 1) / 12 * 2 * Math.PI);
     const f = (0.7 + rnd() * 0.6) * season * (d.getDay() === 6 ? 0.6 : 1);
     const { hg, ho } = hoursFor(g * f);
-    const day = dayKey(d);
-    days[day] = { day, slots: Math.round(slots * f), garments: hg.reduce((a, b) => a + b, 0), orders: ho.reduce((a, b) => a + b, 0),
-      hours_garments: hg, hours_orders: ho, from_daily: true };
+    const hs = slots ? hoursFor(slots * f).hg : null;
+    const day = dayKey(d), sl = hs ? hs.reduce((a, b) => a + b, 0) : 0, fw = Math.round(sl * 0.72);
+    days[day] = { day, slots: sl, forward_slots: fw, backward_slots: sl - fw, moves: Math.round(sl / 6), garments: hg.reduce((a, b) => a + b, 0), orders: ho.reduce((a, b) => a + b, 0),
+      hours_garments: hg, hours_orders: ho, hours_slots: hs, from_daily: true };
   }
   const now = new Date().getHours();
-  const t = hoursFor(g);
-  return { days, today: { garments: t.hg.map((v, hr) => (hr < now ? v : hr === now ? Math.round(v / 2) : 0)), orders: t.ho.map((v, hr) => (hr < now ? v : 0)) } };
+  const t = hoursFor(g), ts = hoursFor(slots || 0).hg;
+  return { days, today: { garments: t.hg.map((v, hr) => (hr < now ? v : hr === now ? Math.round(v / 2) : 0)), orders: t.ho.map((v, hr) => (hr < now ? v : 0)),
+    slots: slots ? ts.map((v, hr) => (hr < now ? v : 0)) : null } };
 }
 function demoFleet() {
   let seed = 7;
@@ -1345,15 +1347,25 @@ function sum(a) { return (a || []).reduce((x, y) => x + (y || 0), 0); }
 function hoursArray(a) { return Array.isArray(a) && a.length === 24 ? a.map((v) => Number(v) || 0) : null; }
 
 /* FUNCTION: expandHistoryDay
-   WHAT IT DOES: a history entry [first hour, [garments], [orders]] as 24-hour arrays.
-   INPUTS: e - the entry.  RETURNS: { g, o } or null.
+   WHAT IT DOES: a history entry [first hour, [garments], [orders]] as 24-hour
+     arrays; from station 2.0.37 a 4th part has the slots moved, read from the
+     station's Alerts logs: {"f": forward, "b": backward, "m": moves,
+     "sa": first hour, "s": [slots per hour]}.
+   INPUTS: e - the entry.  RETURNS: { g, o, mv } (mv null without moves) or null.
    HOW IT IS USED: parseHistory. */
 function expandHistoryDay(e) {
   if (!Array.isArray(e) || e.length < 3 || !Array.isArray(e[1]) || !Array.isArray(e[2])) return null;
   const a = Number(e[0]) || 0, g = Array(24).fill(0), o = Array(24).fill(0);
   e[1].forEach((v, k) => { if (a + k < 24) g[a + k] = Number(v) || 0; });
   e[2].forEach((v, k) => { if (a + k < 24) o[a + k] = Number(v) || 0; });
-  return { g, o };
+  let mv = null;
+  const x = e[3];
+  if (x && typeof x === "object") {
+    const sa = Number(x.sa) || 0, sh = Array(24).fill(0);
+    (Array.isArray(x.s) ? x.s : []).forEach((v, k) => { if (sa + k < 24) sh[sa + k] = Number(v) || 0; });
+    mv = { forward: Number(x.f) || 0, backward: Number(x.b) || 0, moves: Number(x.m) || 0, hours: sh };
+  }
+  return { g, o, mv };
 }
 /* FUNCTION: parseHistory
    WHAT IT DOES: reads every daily and history block of a station's comments.
@@ -1369,8 +1381,14 @@ function parseHistory(bodies) {
         const x = expandHistoryDay(e);
         if (!x || !/^\d{4}-\d\d-\d\d$/.test(day)) continue;
         const cur = byDay[day];
-        if (cur && cur.from_daily) { if (!cur.hours_garments) { cur.hours_garments = x.g; cur.hours_orders = x.o; } continue; }
-        byDay[day] = { day, garments: sum(x.g), orders: sum(x.o), slots: null, hours_garments: x.g, hours_orders: x.o };
+        if (cur && cur.from_daily) {
+          if (!cur.hours_garments) { cur.hours_garments = x.g; cur.hours_orders = x.o; }
+          if (!cur.hours_slots && x.mv) cur.hours_slots = x.mv.hours;
+          continue;
+        }
+        byDay[day] = { day, garments: sum(x.g), orders: sum(x.o), slots: x.mv ? x.mv.forward + x.mv.backward : null,
+          forward_slots: x.mv ? x.mv.forward : null, backward_slots: x.mv ? x.mv.backward : null, moves: x.mv ? x.mv.moves : null,
+          hours_garments: x.g, hours_orders: x.o, hours_slots: x.mv ? x.mv.hours : null };
       }
     }
   }
@@ -1379,9 +1397,10 @@ function parseHistory(bodies) {
       let d; try { d = JSON.parse(m[1]); } catch (e) { continue; }
       if (!d || !d.day) continue;
       const old = byDay[d.day];
-      const hg = hoursArray(d.hours_garments), ho = hoursArray(d.hours_orders);
+      const hg = hoursArray(d.hours_garments), ho = hoursArray(d.hours_orders), hs = hoursArray(d.hours_slots);
       byDay[d.day] = normalizeDay({ ...d, from_daily: true,
-        hours_garments: hg || (old && old.hours_garments) || null, hours_orders: ho || (old && old.hours_orders) || null });
+        hours_garments: hg || (old && old.hours_garments) || null, hours_orders: ho || (old && old.hours_orders) || null,
+        hours_slots: hs || (old && old.hours_slots) || null });
     }
   }
   return byDay;
@@ -1409,7 +1428,7 @@ async function stationDays(st) {
   if (day === todayKey() && (t.garments_processed != null || hoursArray(th.garments))) {
     byDay[day] = { day, today: true, garments: Number(t.garments_processed) || 0, orders: Number(t.orders_completed) || 0,
       slots: isRail(st) ? 0 : sum((st.conveyors || []).map((c) => c.today_slots)),
-      hours_garments: hoursArray(th.garments), hours_orders: hoursArray(th.orders) };
+      hours_garments: hoursArray(th.garments), hours_orders: hoursArray(th.orders), hours_slots: hoursArray(th.slots) };
   }
   return byDay;
 }
@@ -1423,8 +1442,10 @@ function addUp(list) {
   const out = {};
   for (const { byDay } of list) {
     for (const [day, x] of Object.entries(byDay)) {
-      const o = out[day] || (out[day] = { day, garments: 0, orders: 0, slots: 0, stations: 0, hours_of: 0, hours_garments: null, hours_orders: null });
+      const o = out[day] || (out[day] = { day, garments: 0, orders: 0, slots: 0, stations: 0, hours_of: 0, hours_garments: null, hours_orders: null, hours_slots: null });
       o.garments += x.garments || 0; o.orders += x.orders || 0; o.slots += x.slots || 0; o.stations++;
+      if (x.hours_slots) o.hours_slots = (o.hours_slots || Array(24).fill(0)).map((v, k) => v + (x.hours_slots[k] || 0));
+      for (const f of ["forward_slots", "backward_slots", "moves"]) if (x[f] != null) o[f] = (o[f] || 0) + x[f];
       if (x.hours_garments) {
         o.hours_garments = (o.hours_garments || Array(24).fill(0)).map((v, k) => v + (x.hours_garments[k] || 0));
         o.hours_orders = (o.hours_orders || Array(24).fill(0)).map((v, k) => v + ((x.hours_orders || [])[k] || 0));
@@ -1474,9 +1495,13 @@ function rangeControl(onChange) {
   to.onchange = () => { if (to.value) { r.to = to.value; onChange(); } };
   return h("div", { class: "filters" }, h("label", {}, "Show ", sel), custom);
 }
-function metricControl(state, key, onChange) {
-  const sel = h("select", { "aria-label": "Numbers" }, [["garments", "Garments processed"], ["orders", "Orders completed"]]
-    .map(([v, l]) => h("option", { value: v, selected: state[key] === v ? "" : null }, l)));
+/* the numbers a chart can show: what is counted, its per-hour field and its unit */
+const METRICS = { garments: ["Garments processed", "hours_garments", "garments"], orders: ["Orders completed", "hours_orders", "orders"],
+  slots: ["Slots moved", "hours_slots", "slots"] };
+function metricOf(m) { return METRICS[m] || METRICS.garments; }
+function metricControl(state, key, onChange, noSlots) {
+  const sel = h("select", { "aria-label": "Numbers" }, Object.entries(METRICS).filter(([v]) => !(noSlots && v === "slots"))
+    .map(([v, [l]]) => h("option", { value: v, selected: state[key] === v ? "" : null }, l)));
   sel.onchange = () => { state[key] = sel.value; onChange(); };
   return h("label", {}, sel);
 }
@@ -1633,7 +1658,7 @@ function fileName(who, what, rng) { return `${String(who).replace(/[^A-Za-z0-9#]
    RETURNS: { values[24], n } (n = days used).
    HOW IT IS USED: hourlyPanel (average line), busiestPanel. */
 function averageHours(byDay, days, metric) {
-  const key = metric === "orders" ? "hours_orders" : "hours_garments";
+  const key = metricOf(metric)[1];
   const tot = Array(24).fill(0); let n = 0;
   for (const d of days) {
     const x = byDay[d];
@@ -1651,8 +1676,9 @@ function averageHours(byDay, days, metric) {
    INPUTS: byDay; ctx - { rng (resolveRange), redraw, who }.
    RETURNS: the panel.  HOW IT IS USED: historyPanels. */
 function hourlyPanel(byDay, ctx) {
-  const v = viewState().hourly, metric = v.metric, key = metric === "orders" ? "hours_orders" : "hours_garments";
-  const unit = metric === "orders" ? "orders" : "garments";
+  const v = viewState().hourly;
+  if (ctx.rail && v.metric === "slots") v.metric = "garments";
+  const metric = v.metric, key = metricOf(metric)[1], unit = metricOf(metric)[2];
   let day = v.day || todayKey();
   /* until a day is picked: the latest day that has hours (today when the
      station has reported today) */
@@ -1685,12 +1711,12 @@ function hourlyPanel(byDay, ctx) {
   const chips = v.compare.map((c) => h("span", { class: "cmp-chip" },
     c === "avg" ? "Average of the range" : c === "yesterday" ? "Day before" : c === "week" ? "Week before" : usDate(c),
     h("button", { type: "button", "aria-label": "Remove", onclick: () => { v.compare = v.compare.filter((x) => x !== c); ctx.redraw(); } }, "×")));
-  const kids = [h("h3", {}, metric === "orders" ? "Orders per hour" : "Garments per hour"),
-    h("div", { class: "filters" }, h("label", {}, "Day ", dayIn), metricControl(v, "metric", ctx.redraw)),
+  const kids = [h("h3", {}, metricOf(metric)[0].split(" ")[0] + " " + (metric === "slots" ? "moved per hour" : "per hour")),
+    h("div", { class: "filters" }, h("label", {}, "Day ", dayIn), metricControl(v, "metric", ctx.redraw, ctx.rail)),
     h("div", { class: "filters" }, h("span", { class: "dep-sub" }, "Compare with:"), ...chips, quick("yesterday", "Day before"), quick("week", "Week before"), quick("avg", "Average of the range"),
       v.compare.length < 3 ? h("label", { class: "dep-sub" }, "+ a day ", addIn) : null)];
   if (!series.length || !vals(day)) {
-    kids.push(h("p", { class: "dep-sub" }, `No hourly numbers for ${usDate(day)}. Stations send them from version 2.0.36 on; days before that come from the station's own history once it has updated.`));
+    kids.push(h("p", { class: "dep-sub" }, `No hourly numbers for ${usDate(day)}. Stations send them from version ${metric === "slots" ? "2.0.37" : "2.0.36"} on; earlier days come from the station's own logs once it has updated.`));
     return h("section", { class: "panel" }, ...kids);
   }
   const total = sum(vals(day)), busiest = HOURS.reduce((b2, hr) => (vals(day)[hr] > vals(day)[b2] ? hr : b2), 0);
@@ -1713,20 +1739,22 @@ function hourlyPanel(byDay, ctx) {
    INPUTS: byDay; ctx - { rng, redraw }.
    RETURNS: the panel.  HOW IT IS USED: historyPanels. */
 function busiestPanel(byDay, ctx) {
-  const metric = viewState().metric, unit = metric === "orders" ? "orders" : "garments";
+  if (ctx.rail && viewState().metric === "slots") viewState().metric = "garments";
+  const metric = viewState().metric, unit = metricOf(metric)[2];
   const days = daysBetween(ctx.rng.from, ctx.rng.to);
   const worked = days.filter((d) => byDay[d] && byDay[d][metric] > 0);
-  const kids = [h("h3", {}, "Busiest hours and days"), h("div", { class: "filters" }, metricControl(viewState(), "metric", ctx.redraw),
+  const fmtU = (n) => `${fmt(n)} ${unit}`;
+  const kids = [h("h3", {}, "Busiest hours and days"), h("div", { class: "filters" }, metricControl(viewState(), "metric", ctx.redraw, ctx.rail),
     h("span", { class: "dep-sub" }, `Averages over the working days, ${ctx.rng.label}.`))];
   if (!worked.length) { kids.push(h("p", { class: "dep-sub" }, "No production in this range.")); return h("section", { class: "panel" }, ...kids); }
   const best = worked.reduce((b2, d) => (byDay[d][metric] > byDay[b2][metric] ? d : b2), worked[0]);
   const avgDay = sum(worked.map((d) => byDay[d][metric])) / worked.length;
   const ah = averageHours(byDay, days, metric);
-  const facts = [["Average working day", `${fmt(avgDay)} ${unit}`], ["Best day", `${fmt(byDay[best][metric])} on ${weekday(best)} ${usDate(best)}`],
+  const facts = [["Average working day", fmtU(avgDay)], ["Best day", `${fmtU(byDay[best][metric])} on ${weekday(best)} ${usDate(best)}`],
     ["Days with production", `${fmt(worked.length)} of ${fmt(days.length)}`]];
   if (ah.n) {
     const pk = HOURS.reduce((b2, hr) => (ah.values[hr] > ah.values[b2] ? hr : b2), 0);
-    facts.unshift(["Busiest hour", `${hourRange(pk)} · ${fmt(ah.values[pk])} ${unit} on average`]);
+    facts.unshift(["Busiest hour", `${hourRange(pk)} · ${fmtU(ah.values[pk])} on average`]);
   }
   kids.push(h("div", { class: "meta", style: "margin-bottom:14px" }, facts.map(([k, v2]) => h("div", {}, h("div", { class: "k" }, k), h("div", { class: "v" }, v2)))));
   if (ah.n) {
@@ -1735,14 +1763,14 @@ function busiestPanel(byDay, ctx) {
     kids.push(h("div", { class: "chart" }, h("p", { class: "chart-title" }, `Average ${unit} per hour of the day`),
       h("p", { class: "chart-sub" }, `${fmt(ah.n)} days with hourly numbers`),
       barChartItems(hrs.map((hr) => ({ tick: new Date(2000, 0, 1, hr).toLocaleTimeString("en-US", { hour: "numeric" }), tip: hourRange(hr) + " · average", value: Math.round(ah.values[hr] * 10) / 10 })),
-        (x) => `${fmt(x)} ${unit}`)));
+        fmtU)));
   } else {
-    kids.push(h("p", { class: "dep-sub" }, "No hourly numbers in this range yet (stations send them from version 2.0.36)."));
+    kids.push(h("p", { class: "dep-sub" }, `No hourly numbers in this range yet (stations send them from version ${metric === "slots" ? "2.0.37" : "2.0.36"}).`));
   }
   const wk = [1, 2, 3, 4, 5, 6, 0].map((wd) => { const ds = worked.filter((d) => dayDate(d).getDay() === wd); return { wd, n: ds.length, avg: ds.length ? sum(ds.map((d) => byDay[d][metric])) / ds.length : null }; });
   kids.push(h("div", { class: "chart", style: "margin-top:14px" }, h("p", { class: "chart-title" }, `Average ${unit} per weekday`),
     barChartItems(wk.map((w) => ({ tick: new Date(2024, 0, 7 + w.wd).toLocaleDateString("en-US", { weekday: "short" }),
-      tip: new Date(2024, 0, 7 + w.wd).toLocaleDateString("en-US", { weekday: "long" }) + ` · ${w.n} days`, value: w.avg == null ? null : Math.round(w.avg) })), (x) => `${fmt(x)} ${unit}`)));
+      tip: new Date(2024, 0, 7 + w.wd).toLocaleDateString("en-US", { weekday: "long" }) + ` · ${w.n} days`, value: w.avg == null ? null : Math.round(w.avg) })), fmtU)));
   return h("section", { class: "panel" }, ...kids);
 }
 
@@ -1760,7 +1788,7 @@ function historyPanels(byDay, opt) {
   function draw() {
     const rng = resolveRange(viewState().range, first);
     const days = daysBetween(rng.from, rng.to);
-    const ctx = { rng, redraw: draw, partial: true };
+    const ctx = { rng, redraw: draw, partial: true, rail: !!opt.rail };
     const reported = days.filter((d) => byDay[d]).length;
     const total = (f) => sum(days.map((d) => (byDay[d] ? f(byDay[d]) : 0)));
     const head = h("section", { class: "panel" }, h("h3", {}, "Production history"), rangeControl(draw));
@@ -1783,10 +1811,17 @@ function historyPanels(byDay, opt) {
       chart("Garments processed", (x) => x.garments, (v2) => fmt(v2) + " garments", `${fmt(tg)} ${rng.label}`),
       chart("Orders completed", (x) => x.orders, (v2) => fmt(v2) + " orders", `${fmt(to2)} ${rng.label}`),
       opt.rail ? null : chart("Slots moved", (x) => x.slots || 0, fmtSlots, `${fmtSlots(ts)} ${rng.label}`)));
-    const rowsDays = [["Day", "Weekday", "Garments", "Orders"].concat(opt.rail ? [] : ["Slots moved"])]
-      .concat(days.filter((d) => byDay[d]).map((d) => [d, weekday(d), byDay[d].garments, byDay[d].orders].concat(opt.rail ? [] : [byDay[d].slots == null ? "" : byDay[d].slots])));
-    const rowsHours = [["Day", "Hour", "Garments", "Orders"]];
-    for (const d of days) { const x = byDay[d]; if (!x || !x.hours_garments) continue; for (const hr of HOURS) if (x.hours_garments[hr] || (x.hours_orders || [])[hr]) rowsHours.push([d, hourRange(hr), x.hours_garments[hr], (x.hours_orders || [])[hr] || 0]); }
+    const blank = (v2) => (v2 == null ? "" : v2);
+    const rowsDays = [["Day", "Weekday", "Garments", "Orders"].concat(opt.rail ? [] : ["Slots moved", "Slots forward", "Slots backward", "Moves"])]
+      .concat(days.filter((d) => byDay[d]).map((d) => [d, weekday(d), byDay[d].garments, byDay[d].orders]
+        .concat(opt.rail ? [] : [blank(byDay[d].slots), blank(byDay[d].forward_slots), blank(byDay[d].backward_slots), blank(byDay[d].moves)])));
+    const rowsHours = [["Day", "Hour", "Garments", "Orders"].concat(opt.rail ? [] : ["Slots moved"])];
+    for (const d of days) {
+      const x = byDay[d];
+      if (!x || !(x.hours_garments || x.hours_slots)) continue;
+      const g = x.hours_garments || [], o = x.hours_orders || [], sl = x.hours_slots || [];
+      for (const hr of HOURS) if (g[hr] || o[hr] || sl[hr]) rowsHours.push([d, hourRange(hr), g[hr] || 0, o[hr] || 0].concat(opt.rail ? [] : [x.hours_slots ? sl[hr] || 0 : ""]));
+    }
     head.append(h("div", { class: "filters", style: "margin-top:12px" },
       h("button", { class: "btn small", type: "button", onclick: () => downloadCsv(fileName(opt.who, "days", rng), opt.extraCsv ? opt.extraCsv(rng, days) : rowsDays) }, "Download days (CSV)"),
       h("button", { class: "btn small", type: "button", onclick: () => downloadCsv(fileName(opt.who, "hours", rng), rowsHours) }, "Download hours (CSV)"),
