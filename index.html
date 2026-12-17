@@ -1121,7 +1121,45 @@ function derive(st) {
     todaySlots: conv.reduce((a, c) => a + (c.today_slots || 0), 0),
     lifetimeSlots: conv.reduce((a, c) => a + (c.lifetime_slots || 0), 0),
     crashes: S.crashes[stationLabel(st.station)] || 0,
+    ...fullness(st, rail),
   };
+}
+/* FUNCTION: fullness
+   WHAT IT DOES: how full the conveyor (or rail) is right now, from the
+     station's latest report: slots (hooks) holding an order over all its
+     slots. Above 70 % is a warning, above 90 % and full are red.
+   INPUTS: st - a station report; rail - true for an Assembly Rail.
+   RETURNS: { usedPct (null = not reported), full: "full" / "90" / "70" / null }.
+   HOW IT IS USED: derive, statusLines. */
+const USED_WARN = 70, USED_CRIT = 90;
+function fullness(st, rail) {
+  const occ = Number(st.today && st.today.slots_occupied), total = rail ? hookCount(st) : Number(st.total_slots) || 0;
+  if (!(total > 0) || !isFinite(occ) || st.today == null || st.today.slots_occupied == null) return { usedPct: null, full: null };
+  const pct = 100 * occ / total;
+  return { usedPct: Math.round(pct * 10) / 10, full: occ >= total ? "full" : pct > USED_CRIT ? "90" : pct > USED_WARN ? "70" : null };
+}
+/* FUNCTION: statusLines
+   WHAT IT DOES: everything the Status column has to say, most serious first:
+     no report; the conveyor full or above 90 % / 70 % used; maintenance due /
+     due soon (or a rail's LED strip).
+   INPUTS: d - derive(...).  RETURNS: [[kind, icon, label], ...] (at least one).
+   HOW IT IS USED: the table, the station details, the Status sort. */
+const KIND_RANK = { critical: 3, serious: 3, warning: 2, good: 1, none: 0 };
+function statusLines(d) {
+  if (d.offline) return [statusKind(d.status, true)];
+  const what = d.rail ? "Rail" : "Conveyor";
+  const lines = [statusKind(d.status, false)];
+  if (d.full === "full") lines.push(["critical", "!", `${what} full`]);
+  else if (d.full === "90") lines.push(["critical", "!", `% Used > ${USED_CRIT}`]);
+  else if (d.full === "70") lines.push(["warning", "~", `% Used > ${USED_WARN}`]);
+  const rank = (l) => KIND_RANK[l[0]] * 10 + (l[2].endsWith(" full") ? 5 : 0);
+  lines.sort((a, b) => rank(b) - rank(a));
+  /* "OK" / "Not set" next to a fullness warning says nothing */
+  return lines.length > 1 ? lines.filter((l, i) => i === 0 || KIND_RANK[l[0]] >= 2) : lines;
+}
+function statusCell(d) {
+  const [first, ...rest] = statusLines(d);
+  return [statusEl(...first), ...rest.map((l) => h("div", { class: "dep-sub", style: "margin-top:4px" }, statusEl(...l)))];
 }
 function statusKind(status, offline) {
   if (offline) return ["serious", "!", "No report 26 h+"];
@@ -1182,6 +1220,7 @@ const FILTERS = [
   ["due", "Maintenance due", (s, d) => !d.rail && d.status === "Due"],
   ["soon", "Due soon", (s, d) => !d.rail && d.status === "Due soon"],
   ["leds", "LEDs not found", (s, d) => d.rail && d.status === "LEDs not found", true],
+  ["full", "Over 70% used", (s, d) => !d.offline && d.full != null],
   ["silent", "No report 26 h+", (s, d) => d.offline],
   ["crash", "Crashes", (s, d) => d.crashes > 0],
 ];
@@ -1204,7 +1243,7 @@ const COLS = [
   ["g_month", "Garments (month)", (s) => s.month?.garments || 0, "r"],
   ["slots_today", "Slots today", (s, d) => d.todaySlots, "r"],
   ["maint", "Since maintenance", (s, d) => (d.rail ? -1 : (RANK[d.status] || 0) * 10 + (d.worst?.pct || 0))],
-  ["status", "Status", (s, d) => (d.offline ? 5 : RANK[d.status] || 0)],
+  ["status", "Status", (s, d) => (d.offline ? 50 : (() => { const l = statusLines(d)[0]; return KIND_RANK[l[0]] * 10 + (l[2].endsWith(" full") ? 5 : 0) + (d.usedPct || 0) / 1000; })())],
   ["lifetime", "Lifetime slots", (s, d) => d.lifetimeSlots, "r"],
   ["crash", "Crashes", (s, d) => d.crashes, "r"],
   ["version", "Version", (s) => s.version || ""],
@@ -1250,7 +1289,7 @@ function renderTable(list) {
       h("td", {}, d.rail ? h("span", { class: "dep-sub" }, "no maintenance (rail)")
         : [meter(d.worst, s.maintenance_interval_slots),
           intervalPending(s) ? h("div", { class: "dep-sub" }, "new interval " + intervalText(setInterval_(s).value) + " pending") : null]),
-      h("td", {}, statusEl(kind, icon, label)),
+      h("td", { title: d.usedPct == null ? null : `${d.usedPct}% of the ${d.rail ? "hooks" : "slots"} in use` }, ...statusCell(d)),
       h("td", { class: "r num" }, d.rail ? h("span", { class: "dep-sub" }, "-") : fmtSlots(d.lifetimeSlots)),
       h("td", { class: "r num" }, d.crashes ? String(d.crashes) : "-"),
       h("td", { class: "num" }, s.version || "-"),
@@ -2073,7 +2112,7 @@ async function openDetail(st, keepFocus) {
     h("div", { class: "drawer-body" },
       h("section", { class: "panel" },
         h("div", { class: "meta" },
-          kv("Status", statusEl(kind, icon, label)),
+          kv("Status", h("div", {}, ...statusCell(d))),
           kv("Last report", ago(st.reported_unix) + (st.reported_at ? ` (${usDateTime(st.reported_at)})` : "") + (isLate(st) ? " - late" : "")),
           kv("Reports back", minutesText(reportMinutes(st))),
           kv("Customer", st.customer || "-"),
