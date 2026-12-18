@@ -1204,8 +1204,44 @@ function meter(c, interval) {
 function tile(label, value, hint) {
   return h("div", { class: "tile" }, h("div", { class: "label" }, label), h("div", { class: "value num" }, value), hint ? h("div", { class: "hint" }, hint) : null);
 }
+/* FUNCTION: reportDay
+   WHAT IT DOES: the day ("YYYY-MM-DD") of a station's latest report - the
+     station's own date (reported_at), else from reported_unix.
+   INPUTS: st - a station report.
+   RETURNS: "YYYY-MM-DD", or "" when the report has no time.
+   HOW IT IS USED: dayFigures. */
+function reportDay(st) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(st.reported_at || ""));
+  if (m) return m[1];
+  return st.reported_unix ? dayKey(new Date(st.reported_unix * 1000)) : "";
+}
+/* FUNCTION: dayFigures
+   WHAT IT DOES: a station's garments / orders for today, yesterday and this
+     month, as of TODAY - not as of its latest report. A report's "today" is
+     the day it was sent: a report from today counts for today (and its
+     "yesterday" for yesterday); a report from yesterday counts its "today"
+     for yesterday; an older report counts for neither (a station that
+     stopped reporting days ago must not add its old "yesterday" to the
+     fleet's). "This month" counts only a report from this month.
+   INPUTS: st - a station report.
+   RETURNS: { gToday, oToday, gYest, oYest, gMonth, oMonth }.
+   HOW IT IS USED: renderKpis (the Garments / Orders tiles; the Slots moved
+     today tile uses reportDay the same way). */
+function dayFigures(st) {
+  const day = reportDay(st), today = todayKey(), yest = addDays(today, -1);
+  const t = st.today || {}, y = st.yesterday || {}, m = st.month || {};
+  const out = { gToday: 0, oToday: 0, gYest: 0, oYest: 0, gMonth: 0, oMonth: 0 };
+  if (day === today) {
+    out.gToday = t.garments_processed || 0; out.oToday = t.orders_completed || 0;
+    out.gYest = y.garments || 0; out.oYest = y.orders || 0;
+  } else if (day === yest) {
+    out.gYest = t.garments_processed || 0; out.oYest = t.orders_completed || 0;
+  }
+  if (day && day.slice(0, 7) === today.slice(0, 7)) { out.gMonth = m.garments || 0; out.oMonth = m.orders || 0; }
+  return out;
+}
 function renderKpis(list) {
-  const sum = (f) => list.reduce((a, s) => a + (f(s) || 0), 0);
+  const fig = (k) => list.reduce((a, s) => a + dayFigures(s)[k], 0);
   const ds = list.map((s) => [s, derive(s)]);
   const reporting = ds.filter(([s]) => !isLate(s)).length;
   const due = ds.filter(([, d]) => d.status === "Due").length;
@@ -1219,11 +1255,11 @@ function renderKpis(list) {
     tile("Deployments", fmt(list.length), `${reporting} reporting on time` + (offline ? ` · ${offline} silent 26 h+` : "")),
     /* only when the fleet has Assembly Rails: how many, and LED strips not found */
     rails.length ? tile("Assembly Rails", fmt(rails.length), noLeds ? h("span", { class: "bad" }, `${noLeds} with LEDs not found`) : "all LEDs connected") : null,
-    tile("Garments today", fmt(sum((s) => s.today && s.today.garments_processed)), `${fmt(sum((s) => s.yesterday && s.yesterday.garments))} yesterday`),
-    tile("Orders today", fmt(sum((s) => s.today && s.today.orders_completed)), `${fmt(sum((s) => s.yesterday && s.yesterday.orders))} yesterday`),
-    tile("Garments this month", fmt(sum((s) => s.month && s.month.garments)), `${fmt(sum((s) => s.month && s.month.orders))} orders`),
+    tile("Garments today", fmt(fig("gToday")), `${fmt(fig("gYest"))} yesterday`),
+    tile("Orders today", fmt(fig("oToday")), `${fmt(fig("oYest"))} yesterday`),
+    tile("Garments this month", fmt(fig("gMonth")), `${fmt(fig("oMonth"))} orders`),
     /* the title says "Slots", so the big number is just "13.14k" (fits on one line) */
-    tile("Slots moved today", fmtK(ds.reduce((a, [, d]) => a + d.todaySlots, 0)), `${fmtSlots(ds.reduce((a, [, d]) => a + d.lifetimeSlots, 0))} lifetime`),
+    tile("Slots moved today", fmtK(ds.reduce((a, [st, d]) => a + (reportDay(st) === todayKey() ? d.todaySlots : 0), 0)), `${fmtSlots(ds.reduce((a, [, d]) => a + d.lifetimeSlots, 0))} lifetime`),
     tile("Maintenance due", fmt(due), soon ? [statusEl("warning", "~", ""), `${soon} due soon`] : "none due soon"),
     tile("Open crash reports", fmt(crashes), crashes ? crashLink("see the crash reports on GitHub", null) : "no open crashes"),
   ].filter(Boolean));
