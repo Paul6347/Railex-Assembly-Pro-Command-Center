@@ -570,6 +570,23 @@ async function ghAll(path, maxPages = 10) {
 const DATA_RE = /\x3C!--\s*railex-station-data\s*([\s\S]*?)\s*--\x3E/;
 const DAILY_RE = /\x3C!--\s*railex-daily\s*([\s\S]*?)\s*--\x3E/;
 function stationLabel(name) { return ("station: " + String(name).trim()).slice(0, 50); }
+/* FUNCTION: crashLink
+   WHAT IT DOES: a link to the open crash reports on GitHub (issues with the
+     "crash" label) - of one station when `name` is given (its "station: ..."
+     label), else of the whole fleet. Opens in a new tab; a click does not
+     also open the station's details (stopPropagation).
+   INPUTS: text - what the link shows; name - the station's name, or null.
+   RETURNS: an <a> element, or plain text with the demo data (no repository).
+   HOW IT IS USED: the Crashes column, the "Open crash reports" tile and the
+     station's details. */
+function crashLink(text, name) {
+  if (S.demo || !S.repo) return String(text);
+  let q = "is:issue is:open label:crash";
+  if (name != null) q += ` label:"${stationLabel(name)}"`;
+  return h("a", { href: `https://github.com/${S.repo}/issues?q=${encodeURIComponent(q)}`, target: "_blank", rel: "noopener",
+    title: name != null ? "Open this station's crash reports on GitHub" : "Open the crash reports on GitHub",
+    onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() }, String(text));
+}
 
 async function loadFleet() {
   const [issues, crashIssues, fleet] = await Promise.all([
@@ -1208,7 +1225,7 @@ function renderKpis(list) {
     /* the title says "Slots", so the big number is just "13.14k" (fits on one line) */
     tile("Slots moved today", fmtK(ds.reduce((a, [, d]) => a + d.todaySlots, 0)), `${fmtSlots(ds.reduce((a, [, d]) => a + d.lifetimeSlots, 0))} lifetime`),
     tile("Maintenance due", fmt(due), soon ? [statusEl("warning", "~", ""), `${soon} due soon`] : "none due soon"),
-    tile("Open crash reports", fmt(crashes), crashes ? "see the crash issues on GitHub" : "no open crashes"),
+    tile("Open crash reports", fmt(crashes), crashes ? crashLink("see the crash reports on GitHub", null) : "no open crashes"),
   ].filter(Boolean));
 }
 /* [key, label, test, only shown when the fleet has Assembly Rails]
@@ -1291,7 +1308,7 @@ function renderTable(list) {
           intervalPending(s) ? h("div", { class: "dep-sub" }, "new interval " + intervalText(setInterval_(s).value) + " pending") : null]),
       h("td", { title: d.usedPct == null ? null : `${d.usedPct}% of the ${d.rail ? "hooks" : "slots"} in use` }, ...statusCell(d)),
       h("td", { class: "r num" }, d.rail ? h("span", { class: "dep-sub" }, "-") : fmtSlots(d.lifetimeSlots)),
-      h("td", { class: "r num" }, d.crashes ? String(d.crashes) : "-"),
+      h("td", { class: "r num" }, d.crashes ? crashLink(d.crashes, s.station) : "-"),
       h("td", { class: "num" }, s.version || "-"),
       h("td", { class: "num token-id", title: "Token id - the stations switch to a renewed token within a day" }, s.token_id || "-"));
   }));
@@ -2126,6 +2143,7 @@ async function openDetail(st, keepFocus) {
           kv("Split Orders", splitText(st, d.rail)),
           kv("Items per hour", fmt(t.items_per_hour)),
           kv("Today", `${fmt(t.percent_complete)} % complete · ${t.behind ? "behind" : "ahead"}`),
+          kv("Crash reports", d.crashes ? crashLink(`${d.crashes} open - see them on GitHub`, st.station) : "none open"),
           kv("GitHub", st.url ? h("a", { href: st.url, target: "_blank", rel: "noopener" }, `Issue #${st.issue}`) : "demo data"))),
       h("section", { class: "panel" }, h("h3", {}, "Garments and orders"),
         h("table", { class: "mini" },
