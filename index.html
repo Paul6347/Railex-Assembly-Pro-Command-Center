@@ -334,6 +334,61 @@
   .tip b { display: block; font-size: 15px; }
   .tip span { color: var(--text-2); }
 
+  /* ---------- colour and icons (December 21, 2026) ---------- */
+  :root {
+    --hdr-1: #0d2747; --hdr-2: #1b4f8c;            /* header band */
+    --c-blue: #2a78d6; --c-teal: #0f9d8a; --c-indigo: #5b4fd6; --c-sky: #1c8fc9;
+    --c-orange: #e0661f; --c-violet: #8b46c8; --c-amber: #c98300; --c-red: #d03b3b; --c-gray: #8a8980;
+    --pill-good: #e3f5e3; --pill-warning: #fdf1d4; --pill-serious: #fde8de; --pill-critical: #fbe3e3; --pill-none: #efeeea;
+    --head-tint: #eaf1fb;
+  }
+  :root[data-theme="dark"] {
+    --hdr-1: #0b1a2e; --hdr-2: #143a68;
+    --pill-good: #163a19; --pill-warning: #3d3012; --pill-serious: #42261a; --pill-critical: #451c1c; --pill-none: #2a2a28;
+    --head-tint: #1b2738;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --hdr-1: #0b1a2e; --hdr-2: #143a68;
+      --pill-good: #163a19; --pill-warning: #3d3012; --pill-serious: #42261a; --pill-critical: #451c1c; --pill-none: #2a2a28;
+      --head-tint: #1b2738;
+    }
+  }
+  .svg-ico { width: 1em; height: 1em; flex: none; display: inline-block; vertical-align: -0.15em;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  header.top {
+    background: linear-gradient(120deg, var(--hdr-1), var(--hdr-2)); border-bottom: 0; color: #fff;
+    box-shadow: 0 2px 10px rgba(13,39,71,.25);
+  }
+  header.top .brand .sub { color: rgba(255,255,255,.72); }
+  header.top .logo { background: #fff; color: var(--hdr-2); width: 42px; height: 42px; font-size: 24px;
+    box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+  header.top .btn { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.28); color: #fff;
+    display: inline-flex; align-items: center; gap: 8px; }
+  header.top .btn:hover { background: rgba(255,255,255,.2); }
+  header.top .btn:focus-visible { outline-color: #fff; }
+  .tile { position: relative; overflow: hidden; border-top: 4px solid var(--tc, var(--accent)); }
+  .tile .label { font-weight: 600; padding-right: 34px; }
+  .tile .badge { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    color: var(--tc, var(--accent)); background: color-mix(in srgb, var(--tc, var(--accent)) 14%, transparent); font-size: 17px; }
+  .tile .value { color: var(--text); }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  th { background: var(--head-tint); }
+  .type { display: inline-flex; align-items: center; gap: 6px; }
+  .type .svg-ico { color: var(--accent); font-size: 16px; }
+  .type.rail .svg-ico { color: var(--c-violet); }
+  .status { padding: 3px 10px 3px 4px; border-radius: 999px; background: var(--pill-none); }
+  .status.good { background: var(--pill-good); }
+  .status.warning { background: var(--pill-warning); }
+  .status.serious { background: var(--pill-serious); }
+  .status.critical { background: var(--pill-critical); }
+  .status.bare { background: transparent; padding: 0; }
+  .dep-name { color: var(--text); }
+  .panel { border-top: 3px solid var(--accent); }
+  .panel h3 { display: flex; align-items: center; gap: 8px; }
+  .drawer-head { border-top: 4px solid var(--hdr-2); }
+  .connect { border-top: 4px solid var(--accent); }
+
   @media (max-width: 720px) {
     header.top { padding: 14px 16px; }
     main { padding: 16px 16px 40px; }
@@ -346,7 +401,7 @@
 <body>
 <header class="top">
   <div class="brand">
-    <div class="logo" aria-hidden="true">R</div>
+    <div class="logo" aria-hidden="true" id="logo">R</div>
     <div>
       <h1>Railex Assembly Pro Command Center</h1>
       <div class="sub" id="subtitle">Assembly conveyors and Assembly Rails</div>
@@ -415,6 +470,33 @@
    SMALL HELPERS
    ========================================================================= */
 const $ = (id) => document.getElementById(id);
+/* FUNCTION: svgIcon
+   WHAT IT DOES: a small line icon (drawn for this page, 24 x 24, in the text
+     colour of where it is put).
+   INPUTS: name - a key of ICONS.
+   RETURNS: an <svg> element (aria-hidden: the words next to it say what it is).
+   HOW IT IS USED: the KPI tiles, the header buttons and the Type column. */
+const ICONS = {
+  stations: "M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6",
+  rail: "M2 6h20M6 6v4M12 6v4M18 6v4M4 10h4v8H4zM10 10h4v6h-4zM16 10h4v9h-4z",
+  shirt: "M8 3l-5 3 2 5 3-1v11h8V10l3 1 2-5-5-3c0 2-2 3-4 3S8 5 8 3z",
+  orders: "M9 3h6v3H9zM7 4.5H5v16.5h14V4.5h-2M8.5 12l2 2 4-4M8.5 17.5h7",
+  calendar: "M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2",
+  conveyor: "M5 14h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6zM7 17h.01M12 17h.01M17 17h.01M7 4h10v7H7z",
+  wrench: "M13 11L4.5 19.5a1.6 1.6 0 0 0 2.3 2.3L15.3 13.3M13 11a5 5 0 0 1 6.8-6.6L16.5 7.7l.4 2.4 2.4.4 3.3-3.3A5 5 0 0 1 15.3 13.3",
+  alert: "M12 3l10 18H2zM12 10v4M12 17.5h.01",
+  totals: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  refresh: "M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",
+  link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
+};
+function svgIcon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "svg-ico"); svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path"); path.setAttribute("d", ICONS[name] || ""); svg.append(path);
+  return svg;
+}
 const NF = new Intl.NumberFormat("en-US");
 const fmt = (n) => (n == null || !isFinite(n) ? "-" : NF.format(Math.round(n)));
 /* Every distance is SLOTS moved (not feet or metres), shown in thousands
@@ -1187,7 +1269,7 @@ function statusKind(status, offline) {
     : ["none", "-", "Not set"];
 }
 function statusEl(kind, icon, label) {
-  return h("span", { class: "status" }, h("span", { class: "ico " + kind, "aria-hidden": "true" }, icon), label);
+  return h("span", { class: "status " + kind + (label ? "" : " bare") }, h("span", { class: "ico " + kind, "aria-hidden": "true" }, icon), label);
 }
 function meter(c, interval) {
   if (!(interval > 0) || !c) return h("span", { class: "dep-sub" }, c ? fmtSlots(c.since_maintenance_slots) + " (no interval set)" : "-");
@@ -1201,8 +1283,17 @@ function meter(c, interval) {
 /* =========================================================================
    RENDER: KPI TILES, FILTERS, TABLE
    ========================================================================= */
-function tile(label, value, hint) {
-  return h("div", { class: "tile" }, h("div", { class: "label" }, label), h("div", { class: "value num" }, value), hint ? h("div", { class: "hint" }, hint) : null);
+/* FUNCTION: tile
+   WHAT IT DOES: one KPI tile: a coloured icon and its title, the big number,
+     and a hint line below. The tile's colour is its top edge and the icon.
+   INPUTS: label, value, hint; ico - a key of ICONS; color - a CSS colour
+     (one per tile; red only for open crash reports).
+   RETURNS: the tile element.
+   HOW IT IS USED: renderKpis. */
+function tile(label, value, hint, ico, color) {
+  return h("div", { class: "tile", style: color ? `--tc:${color}` : null },
+    ico ? h("span", { class: "badge" }, svgIcon(ico)) : null, h("div", { class: "label" }, label),
+    h("div", { class: "value num" }, value), hint ? h("div", { class: "hint" }, hint) : null);
 }
 /* FUNCTION: reportDay
    WHAT IT DOES: the day ("YYYY-MM-DD") of a station's latest report - the
@@ -1252,16 +1343,16 @@ function renderKpis(list) {
   const crashes = Object.values(S.crashes).reduce((a, b) => a + b, 0);
   /* (a tile left out is null; replaceChildren would print it as "null") */
   $("kpis").replaceChildren(...[
-    tile("Deployments", fmt(list.length), `${reporting} reporting on time` + (offline ? ` · ${offline} silent 26 h+` : "")),
+    tile("Deployments", fmt(list.length), `${reporting} reporting on time` + (offline ? ` · ${offline} silent 26 h+` : ""), "stations", "var(--c-blue)"),
     /* only when the fleet has Assembly Rails: how many, and LED strips not found */
-    rails.length ? tile("Assembly Rails", fmt(rails.length), noLeds ? h("span", { class: "bad" }, `${noLeds} with LEDs not found`) : "all LEDs connected") : null,
-    tile("Garments today", fmt(fig("gToday")), `${fmt(fig("gYest"))} yesterday`),
-    tile("Orders today", fmt(fig("oToday")), `${fmt(fig("oYest"))} yesterday`),
-    tile("Garments this month", fmt(fig("gMonth")), `${fmt(fig("oMonth"))} orders`),
+    rails.length ? tile("Assembly Rails", fmt(rails.length), noLeds ? h("span", { class: "bad" }, `${noLeds} with LEDs not found`) : "all LEDs connected", "rail", "var(--c-violet)") : null,
+    tile("Garments today", fmt(fig("gToday")), `${fmt(fig("gYest"))} yesterday`, "shirt", "var(--c-teal)"),
+    tile("Orders today", fmt(fig("oToday")), `${fmt(fig("oYest"))} yesterday`, "orders", "var(--c-indigo)"),
+    tile("Garments this month", fmt(fig("gMonth")), `${fmt(fig("oMonth"))} orders`, "calendar", "var(--c-sky)"),
     /* the title says "Slots", so the big number is just "13.14k" (fits on one line) */
-    tile("Slots moved today", fmtK(ds.reduce((a, [st, d]) => a + (reportDay(st) === todayKey() ? d.todaySlots : 0), 0)), `${fmtSlots(ds.reduce((a, [, d]) => a + d.lifetimeSlots, 0))} lifetime`),
-    tile("Maintenance due", fmt(due), soon ? [statusEl("warning", "~", ""), `${soon} due soon`] : "none due soon"),
-    tile("Open crash reports", fmt(crashes), crashes ? crashLink("see the crash reports on GitHub", null) : "no open crashes"),
+    tile("Slots moved today", fmtK(ds.reduce((a, [st, d]) => a + (reportDay(st) === todayKey() ? d.todaySlots : 0), 0)), `${fmtSlots(ds.reduce((a, [, d]) => a + d.lifetimeSlots, 0))} lifetime`, "conveyor", "var(--c-orange)"),
+    tile("Maintenance due", fmt(due), soon ? [statusEl("warning", "~", ""), `${soon} due soon`] : "none due soon", "wrench", due ? "var(--c-red)" : soon ? "var(--c-amber)" : "var(--c-gray)"),
+    tile("Open crash reports", fmt(crashes), crashes ? crashLink("see the crash reports on GitHub", null) : "no open crashes", "alert", crashes ? "var(--c-red)" : "var(--c-gray)"),
   ].filter(Boolean));
 }
 /* [key, label, test, only shown when the fleet has Assembly Rails]
@@ -1329,7 +1420,7 @@ function renderTable(list) {
     return h("tr", { class: S.fresh.has(s.issue) ? "row fresh" : "row", tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } },
       h("td", {}, h("div", { class: "dep-name" }, d.name),
         h("div", { class: "dep-sub" }, (s.station && s.station !== d.name ? s.station : s.computer || "") + (s.manual_mode ? " · manual mode" : ""))),
-      h("td", {}, h("div", { class: "type" }, typeName(s)),
+      h("td", {}, h("div", { class: "type" + (d.rail ? " rail" : "") }, svgIcon(d.rail ? "rail" : "conveyor"), typeName(s)),
         d.rail ? h("div", { class: "dep-sub" }, `${fmt(hookCount(s))} hooks · `, ledsEl(s, false))
           : h("div", { class: "dep-sub" }, (s.conveyors || []).length === 1 ? "1 conveyor" : `${(s.conveyors || []).length} conveyors`)),
       h("td", {}, h("div", {}, ago(s.reported_unix), !d.offline && isLate(s) ? h("span", { class: "dep-sub" }, " · late") : null),
@@ -2376,6 +2467,8 @@ $("connect-form").addEventListener("submit", (e) => {
 $("btn-demo").addEventListener("click", () => { S.demo = true; refresh(); });
 $("btn-refresh").addEventListener("click", refresh);
 $("btn-fleet").addEventListener("click", () => { if (!$("dash").hidden) openFleetSettings(); });
+/* icons on the header buttons */
+for (const [id, ico] of [["btn-totals", "totals"], ["btn-fleet", "gear"], ["btn-refresh", "refresh"], ["btn-settings", "link"]]) $(id).prepend(svgIcon(ico));
 $("btn-totals").addEventListener("click", () => { if (!$("dash").hidden) openFleetTotals(); });
 $("btn-settings").addEventListener("click", () => { S.demo = false; showConnect(); note(""); });
 $("search").addEventListener("input", (e) => { S.search = e.target.value; renderTable(S.stations); });
