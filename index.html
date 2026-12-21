@@ -167,7 +167,7 @@
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
 
-  main { max-width: 1560px; margin: 0 auto; padding: 20px 24px 48px; }
+  main { max-width: 1920px; margin: 0 auto; padding: 20px 24px 48px; }
   .note { color: var(--text-2); font-size: 13px; margin: 0 0 14px; min-height: 1.4em; }
   .note.error { color: var(--critical); font-weight: 600; }
 
@@ -389,6 +389,15 @@
   .drawer-head { border-top: 4px solid var(--hdr-2); }
   .connect { border-top: 4px solid var(--accent); }
 
+  /* the deployment list fits the window: column titles wrap, tighter cells */
+  #fleet th, #fleet td { padding: 9px 6px; }
+  #fleet th:first-child, #fleet td:first-child { padding-left: 12px; }
+  #fleet th { white-space: normal; vertical-align: bottom; line-height: 1.25; min-width: 52px; }
+  #fleet .dep-sub { white-space: nowrap; }
+  #fleet .meter { min-width: 118px; }
+  #fleet .token-id { font-size: 11.5px; }
+  .theme-ico { font-size: 17px; }
+
   @media (max-width: 720px) {
     header.top { padding: 14px 16px; }
     main { padding: 16px 16px 40px; }
@@ -412,6 +421,7 @@
     <button class="btn" id="btn-fleet" type="button">Station settings</button>
     <button class="btn" id="btn-refresh" type="button">Refresh</button>
     <button class="btn" id="btn-settings" type="button">Connection</button>
+    <button class="btn" id="btn-theme" type="button" title="Light or dark page"></button>
   </div>
 </header>
 
@@ -475,7 +485,8 @@ const $ = (id) => document.getElementById(id);
      colour of where it is put).
    INPUTS: name - a key of ICONS.
    RETURNS: an <svg> element (aria-hidden: the words next to it say what it is).
-   HOW IT IS USED: the KPI tiles, the header buttons and the Type column. */
+   HOW IT IS USED: the KPI tiles, the header buttons (and the light / dark
+     button) and the Type column. */
 const ICONS = {
   stations: "M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6",
   rail: "M2 6h20M6 6v4M12 6v4M18 6v4M4 10h4v8H4zM10 10h4v6h-4zM16 10h4v9h-4z",
@@ -488,6 +499,9 @@ const ICONS = {
   totals: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   refresh: "M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",
+  sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.6 4.6L6 6M18 18l1.4 1.4M4.6 19.4L6 18M18 6l1.4-1.4",
+  moon: "M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z",
+  half: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 3v18M12 7h4.5M12 11h6.5M12 15h6M12 19h3",
   link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
 };
 function svgIcon(name) {
@@ -1390,11 +1404,10 @@ const COLS = [
   ["status", "Status", (s, d) => (d.offline ? 50 : (() => { const l = statusLines(d)[0]; return KIND_RANK[l[0]] * 10 + (l[2].endsWith(" full") ? 5 : 0) + (d.usedPct || 0) / 1000; })())],
   ["lifetime", "Lifetime slots", (s, d) => d.lifetimeSlots, "r"],
   ["crash", "Crashes", (s, d) => d.crashes, "r"],
-  ["version", "Version", (s) => s.version || ""],
-  /* short fingerprint of the GitHub token the station uses: after
-     rotate-token.bat, every station should switch to the new id within a
-     day - then the old token can be revoked */
-  ["token", "Token", (s) => s.token_id || ""],
+  /* the version, and under it the short fingerprint of the GitHub token the
+     station uses: after rotate-token.bat, every station should switch to
+     the new id within a day - then the old token can be revoked */
+  ["version", "Version / token", (s) => s.version || ""],
 ];
 function renderTable(list) {
   $("head").replaceChildren(...COLS.map(([key, label, , cls]) => {
@@ -1424,7 +1437,8 @@ function renderTable(list) {
         d.rail ? h("div", { class: "dep-sub" }, `${fmt(hookCount(s))} hooks · `, ledsEl(s, false))
           : h("div", { class: "dep-sub" }, (s.conveyors || []).length === 1 ? "1 conveyor" : `${(s.conveyors || []).length} conveyors`)),
       h("td", {}, h("div", {}, ago(s.reported_unix), !d.offline && isLate(s) ? h("span", { class: "dep-sub" }, " · late") : null),
-        h("div", { class: "dep-sub" }, usDateTime(s.reported_at) + (reportMinutes(s) !== STD_REPORT_MINUTES ? " · " + minutesText(reportMinutes(s)) : ""))),
+        h("div", { class: "dep-sub" }, usDateTime(s.reported_at)),
+        reportMinutes(s) !== STD_REPORT_MINUTES ? h("div", { class: "dep-sub" }, minutesText(reportMinutes(s))) : null),
       h("td", { class: "r num" }, fmt(s.today?.garments_processed)),
       h("td", { class: "r num" }, fmt(s.today?.orders_completed)),
       h("td", { class: "r num" }, fmt(s.month?.garments)),
@@ -1436,8 +1450,8 @@ function renderTable(list) {
       h("td", { title: d.usedPct == null ? null : `${d.usedPct}% of the ${d.rail ? "hooks" : "slots"} in use` }, ...statusCell(d)),
       h("td", { class: "r num" }, d.rail ? h("span", { class: "dep-sub" }, "-") : fmtSlots(d.lifetimeSlots)),
       h("td", { class: "r num" }, d.crashes ? crashLink(d.crashes, s.station) : "-"),
-      h("td", { class: "num" }, s.version || "-"),
-      h("td", { class: "num token-id", title: "Token id - the stations switch to a renewed token within a day" }, s.token_id || "-"));
+      h("td", { class: "num" }, h("div", {}, s.version || "-"),
+        h("div", { class: "token-id", title: "Token id - the stations switch to a renewed token within a day" }, s.token_id || "-")));
   }));
 }
 function render() {
@@ -2467,6 +2481,24 @@ $("connect-form").addEventListener("submit", (e) => {
 $("btn-demo").addEventListener("click", () => { S.demo = true; refresh(); });
 $("btn-refresh").addEventListener("click", refresh);
 $("btn-fleet").addEventListener("click", () => { if (!$("dash").hidden) openFleetSettings(); });
+/* FUNCTION: applyTheme
+   WHAT IT DOES: shows the page light, dark, or as Windows is set ("auto"),
+     remembers the choice on this computer, and labels the header button.
+   INPUTS: mode - "auto", "light" or "dark".
+   HOW IT IS USED: once when the page opens, and by the header button
+     (Auto -> Light -> Dark -> Auto). */
+const THEME_KEY = "railex-cc-theme";
+function applyTheme(mode) {
+  if (mode !== "light" && mode !== "dark") mode = "auto";
+  if (mode === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = mode;
+  try { localStorage.setItem(THEME_KEY, mode); } catch (e) { /* storage unavailable: the choice lasts this visit */ }
+  const b = $("btn-theme");
+  b.dataset.mode = mode;
+  b.replaceChildren(svgIcon(mode === "dark" ? "moon" : mode === "light" ? "sun" : "half"), mode === "dark" ? "Dark" : mode === "light" ? "Light" : "Auto");
+  b.title = mode === "auto" ? "Follows Windows' light / dark setting - click for Light" : mode === "light" ? "Always light - click for Dark" : "Always dark - click for Auto (Windows' setting)";
+}
+(() => { let m = "auto"; try { m = localStorage.getItem(THEME_KEY) || "auto"; } catch (e) { /* none */ } applyTheme(m); })();
+$("btn-theme").addEventListener("click", () => { const m = $("btn-theme").dataset.mode; applyTheme(m === "auto" ? "light" : m === "light" ? "dark" : "auto"); });
 /* icons on the header buttons */
 for (const [id, ico] of [["btn-totals", "totals"], ["btn-fleet", "gear"], ["btn-refresh", "refresh"], ["btn-settings", "link"]]) $(id).prepend(svgIcon(ico));
 $("btn-totals").addEventListener("click", () => { if (!$("dash").hidden) openFleetTotals(); });
